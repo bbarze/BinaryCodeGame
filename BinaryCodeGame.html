@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>BinaryCodeGame</title>
+<style>
+:root{--bg:#f6f3ee;--fg:#222;--card:#fff;--line:#6b645a;--groove:#e9e3d8;--acc:#e8590c;--ok:#2b8a3e;--ko:#c92a2a;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#1b1a18;--fg:#eee;--card:#2a2825;--line:#8d867a;--groove:#161513;--ok:#69db7c;--ko:#ff8787}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#1b1a18;--fg:#eee;--card:#2a2825;--line:#8d867a;--groove:#161513;--ok:#69db7c;--ko:#ff8787}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;display:flex;flex-direction:column;align-items:center;padding:12px}
+h1{margin:4px 0 6px;font-size:1.6rem}
+button{font:inherit;border:2px solid var(--line);background:var(--card);color:var(--fg);border-radius:10px;padding:8px 14px;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+#bar{display:flex;gap:14px;align-items:center;flex-wrap:wrap;justify-content:center;margin:6px 0}
+#pts{font-size:1.4rem;font-weight:800}
+#msg{min-height:1.5em;text-align:center}.ok{color:var(--ok);font-weight:700}.ko{color:var(--ko);font-weight:700}
+svg{width:100%;max-width:800px;height:auto;background:var(--card);border-radius:16px;border:2px solid var(--line);touch-action:manipulation;user-select:none}
+.hit{cursor:pointer}
+.row{display:flex;gap:8px;margin:10px 0;flex-wrap:wrap;justify-content:center;align-items:center}
+#go{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:700}
+#log{display:flex;gap:5px;flex-wrap:wrap;justify-content:center;max-width:800px}
+.chip{border:2px solid;border-radius:8px;padding:1px 7px;font-size:.85rem}
+.chip.ok{border-color:var(--ok)}.chip.ko{border-color:var(--ko)}
+label{font-size:.9rem}
+</style>
+</head>
+<body>
+<h1>🎱 BinaryCodeGame</h1>
+<div id="bar"><span id="pts"></span><span id="left"></span></div>
+<div id="msg"></div>
+<svg id="b" viewBox="0 0 800 660" role="img" aria-label="Tavola di gioco"></svg>
+<div class="row">
+<button id="go">▶ Lascia scendere la pallina</button>
+<button id="rst">↺ Reset</button>
+</div>
+<div id="bin"></div>
+<div id="log"></div>
+<script>
+const NS="http://www.w3.org/2000/svg",R=4,N=16,TX=150,TW=640,LY=590,CX=470;
+const COL=["#e03131","#f2c200","#2f9e44","#1c7ed6"];
+let lev=[0,0,0,0],queue=[],pts=0,done=0,busy=false,log=[];
+const $=id=>document.getElementById(id),svg=$("b");
+const NX=(k,j)=>TX+(j+.5)*TW/2**k,NY=k=>250+k*88;
+function el(t,a,p){const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);(p||svg).appendChild(e);return e}
+const ctl=(k,j,c)=>{const x0=NX(k,j),y0=NY(k),x1=NX(k+1,2*j+c),y1=k+1<R?NY(k+1):LY;return[x0,y0,x0+(x1-x0)*.7,y0+(y1-y0)*.3,x1,y1-(y1-y0)*.4,x1,y1]};
+const pd=a=>`M${a[0]} ${a[1]}C${a[2]} ${a[3]} ${a[4]} ${a[5]} ${a[6]} ${a[7]}`;
+const bz=(a,u)=>{const v=1-u,f=(i)=>v*v*v*a[i]+3*v*v*u*a[i+2]+3*v*u*u*a[i+4]+u*u*u*a[i+6];return[f(0),f(1)]};
+const endOf=()=>lev.reduce((a,b)=>a*2+b,0);
+const idx=()=>N-queue.length-(busy?1:0);
+const SLOT=(()=>{const s=[];for(let r=3;r>=0;r--)for(const c of [1,2,0,3])s.push([CX+(c-1.5)*36,38+r*31]);return s})();
+function shuffle(){queue=[...Array(N).keys()];for(let i=N-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[queue[i],queue[j]]=[queue[j],queue[i]]}}
+function ball(x,y,n,g,ring){const b=el("g",{transform:`translate(${x} ${y})`},g);
+  el("circle",{r:13,fill:"#fff",stroke:ring?"#f76707":"#212529","stroke-width":ring?4:2},b);
+  el("text",{y:5,"text-anchor":"middle","font-size":13,"font-weight":700,fill:"#212529"},b).textContent=n;return b}
+function info(){
+  $("pts").textContent="Punti: "+pts+" / "+done;
+  $("left").textContent="Palline rimaste: "+queue.length;
+  $("go").disabled=busy||!queue.length;
+  $("bin").textContent=idx()<5?"Leve "+lev.join(" ")+"  →  binario "+endOf().toString(2).padStart(4,"0")+" = casella "+endOf():"";
+  $("log").innerHTML=log.map(l=>`<span class="chip ${l[2]?"ok":"ko"}">${l[0]}→${l[1]} ${l[2]?"✓":"0"}</span>`).join("");
+}
+function draw(){
+  svg.innerHTML="";info();
+  const ch=[];
+  for(let k=0;k<R;k++)for(let j=0;j<2**k;j++)for(let c=0;c<2;c++)ch.push(ctl(k,j,c));
+  const ent=`M${CX} 198L${CX} ${NY(0)}`;
+  // contenitore + imbuto
+  el("path",{d:"M380 8V150L453 198H487L560 150V8Z",fill:"var(--groove)",stroke:"var(--line)","stroke-width":4,"stroke-linejoin":"round"});
+  const st={fill:"none","stroke-linecap":"round"};
+  el("path",{d:ent,...st,stroke:"var(--line)","stroke-width":31});
+  ch.forEach(a=>el("path",{d:pd(a),...st,stroke:"var(--line)","stroke-width":31}));
+  el("path",{d:ent,...st,stroke:"var(--groove)","stroke-width":24});
+  ch.forEach(a=>el("path",{d:pd(a),...st,stroke:"var(--groove)","stroke-width":24}));
+  // porte scorrevoli
+  for(let k=0;k<R;k++)for(let j=0;j<2**k;j++){
+    let u=.02;while(u<.9&&bz(ctl(k,j,1),u)[0]-bz(ctl(k,j,0),u)[0]<31)u+=.01;
+    const B=bz(ctl(k,j,1-lev[k]),u);
+    el("line",{x1:B[0]-8,y1:B[1],x2:B[0]+8,y2:B[1],stroke:"#f76707","stroke-width":9,"stroke-linecap":"round"});
+  }
+  if(idx()>=11&&idx()<N){el("rect",{x:TX-14,y:222,width:TW+28,height:LY-8-222,rx:14,fill:"#495057"});
+    el("text",{x:CX,y:420,"text-anchor":"middle","font-size":44,fill:"#dee2e6"}).textContent="? ? ?"}
+  // caselle
+  const nx=queue.length?queue[0]:-1;
+  for(let i=0;i<N;i++){
+    const x=NX(R,i),g=el("g");
+    el("rect",{x:x-18,y:LY-2,width:36,height:50,rx:6,fill:COL[i>>2],stroke:i===endOf()&&idx()<5?"var(--fg)":"none","stroke-width":4},g);
+    el("text",{x,y:LY+30,"text-anchor":"middle","font-size":16,"font-weight":700,fill:"#fff"},g).textContent=i;
+  }
+  // palline nel contenitore
+  queue.forEach((n,i)=>ball(SLOT[i][0],SLOT[i][1],n,svg,i===0));
+  // leve
+  el("text",{x:70,y:215,"text-anchor":"middle","font-size":14,"font-weight":700,fill:"var(--fg)"}).textContent="LEVE";
+  for(let k=0;k<R;k++){
+    const y=NY(k),g=el("g",{class:"hit"});
+    el("line",{x1:112,y1:y,x2:TX-14,y2:y,stroke:"var(--line)","stroke-width":2,"stroke-dasharray":"3 5"});
+    el("text",{x:70,y:y-24,"text-anchor":"middle","font-size":12,fill:"var(--fg)"},g).textContent="Leva "+(3-k)+(idx()<7?" · peso "+(8>>k):"");
+    el("rect",{x:28,y:y-13,width:84,height:26,rx:13,fill:"var(--groove)",stroke:"var(--line)","stroke-width":2},g);
+    el("circle",{cx:lev[k]?96:44,cy:y,r:15,fill:"#f76707"},g);
+    el("text",{x:lev[k]?96:44,y:y+5,"text-anchor":"middle","font-size":15,"font-weight":700,fill:"#fff"},g).textContent=lev[k];
+    el("text",{x:44,y:y+30,"text-anchor":"middle","font-size":12,fill:"var(--fg)"},g).textContent="←";
+    el("text",{x:96,y:y+30,"text-anchor":"middle","font-size":12,fill:"var(--fg)"},g).textContent="→";
+    el("rect",{x:20,y:y-22,width:100,height:44,fill:"transparent"},g);
+    g.onclick=()=>{if(!busy){lev[k]^=1;draw()}};
+  }
+}
+function launch(){
+  if(busy||!queue.length)return;
+  const e=endOf(),num=queue[0],s=SLOT[0];queue.shift();
+  const p=[[s[0],s[1]],[CX,180],[CX,205],[CX,NY(0)]];let j=0;
+  for(let k=0;k<R;k++){const a=ctl(k,j,lev[k]);for(let i=1;i<=16;i++)p.push(bz(a,i/16));j=j*2+lev[k]}
+  p.push([NX(R,e),LY+26]);
+  busy=true;$("msg").textContent="";draw();
+  const b=ball(s[0],s[1],num,svg);
+  if(idx()>=11)b.style.visibility="hidden";
+  let sg=0,pos=0,last=performance.now();
+  (function step(now){
+    let mv=380*Math.min((now-last)/1000,.05);last=now;
+    while(sg<p.length-1){
+      const[x1,y1]=p[sg],[x2,y2]=p[sg+1],len=Math.hypot(x2-x1,y2-y1)||1e-6;
+      if(pos+mv>=len){mv-=len-pos;pos=0;sg++}else{pos+=mv;const f=pos/len;b.setAttribute("transform",`translate(${x1+(x2-x1)*f} ${y1+(y2-y1)*f})`);break}
+    }
+    if(sg<p.length-1)requestAnimationFrame(step);else{
+      busy=false;done++;const ok=e===num;if(ok)pts++;log.push([num,e,ok]);
+      const m=$("msg");m.className=ok?"ok":"ko";
+      m.textContent=(ok?"✅ +1 punto! ":"❌ 0 punti. ")+"La pallina "+num+" è finita nella casella "+e+"."+(queue.length?"":" Fine: hai totalizzato "+pts+" punti su "+N+".");
+      draw();
+    }
+  })(last);
+}
+function reset(){if(busy)return;pts=0;done=0;log=[];shuffle();$("msg").textContent="";draw()}
+$("go").onclick=launch;$("rst").onclick=reset;
+shuffle();draw();
+</script>
+</body>
+</html>
